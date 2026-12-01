@@ -14,9 +14,17 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
+    // zls runs this on save
+    const check = b.addExecutable(.{ .name = "zoogle", .root_module = exe.root_module });
+    b.step("check", "check that it compiles").dependOn(&check.step);
+
     const run = b.addRunArtifact(exe);
     run.addPassthruArgs();
     b.step("run", "run zoogle").dependOn(&run.step);
+
+    const quine = b.addRunArtifact(exe);
+    quine.addFileArg(b.path("src/main.zig"));
+    b.step("self", "run zoogle on itself").dependOn(&quine.step);
 
     const tests = b.addTest(.{ .root_module = exe.root_module });
     b.step("test", "run unit tests").dependOn(&b.addRunArtifact(tests).step);
