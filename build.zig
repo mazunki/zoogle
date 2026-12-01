@@ -3,6 +3,8 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const options = b.addOptions();
+    options.addOptionPathUntracked("std_dir", .{ .relative =  .{.base = .zig_lib, .sub_path = "std"} });
 
     const exe = b.addExecutable(.{
         .name = "zoogle",
@@ -10,6 +12,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/main.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{.name = "options", .module = options.createModule()}},
         }),
     });
     b.installArtifact(exe);

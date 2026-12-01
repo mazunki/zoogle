@@ -9,7 +9,7 @@ fn isIgnoredDir(name: []const u8) bool {
     std.mem.eql(u8, name, "zig-pkg");
 }
 
-fn walk(io: Io, alloc: std.mem.Allocator, t: std.Io.Terminal, root: []const u8) !void {
+fn walk(io: Io, alloc: std.mem.Allocator, funcs: *std.ArrayList(parser.Function), root: []const u8) !void {
     var dir = try Io.Dir.cwd().openDir(io, root, . {.iterate = true});
     defer dir.close(io);
 
@@ -21,18 +21,21 @@ fn walk(io: Io, alloc: std.mem.Allocator, t: std.Io.Terminal, root: []const u8) 
             if (!std.mem.endsWith(u8, entry.basename, ".zig")) continue;
 
             const path = try std.fs.path.join(alloc, &.{ root, entry.path });
-            const source = try entry.dir.readFileAlloc(io, entry.basename, alloc, .unlimited);
-            const parsed = try parser.parse(alloc, source);
-            for (parsed.functions) |func| {
-                try t.setColor(.dim);
-                try t.writer.print("{s}:{d}: ", .{ path, func.line });
-                try t.setColor(.reset);
-                try func.render(t);
-                try t.writer.writeAll("\n");
-            }
+            const parsed = try parser.parseFile(io, alloc, path);
+            try funcs.appendSlice(alloc, parsed.functions);
         },
         else => unreachable
     };
+}
+
+fn printFuncs(t: std.Io.Terminal, funcs: *std.ArrayList(parser.Function)) !void {
+    for (funcs.items) |func| {
+        try t.setColor(.dim);
+        try t.writer.print("{s}:{d}: ", .{ func.path, func.line_no });
+        try t.setColor(.reset);
+        try func.render(t);
+        try t.writer.writeAll("\n");
+    }
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -42,6 +45,11 @@ pub fn main(init: std.process.Init) !void {
         std.log.err("usage: zoogle <file.zig>", .{});
         std.process.exit(2);
     }
+    const paths = [_][]const u8 { ".", @import("options").std_dir };
+
+    var funcs: std.ArrayList(parser.Function) = .empty;
+    for (paths) |p|
+    try walk(init.io, arena, &funcs, p);
 
     var buf: [8192]u8 = undefined;
     var out: Io.File.Writer = .init(.stdout(), init.io, &buf);
@@ -52,6 +60,8 @@ pub fn main(init: std.process.Init) !void {
         .mode = mode,
     };
 
-    try walk(init.io, arena, term , ".");
+    try printFuncs(term, &funcs);
+
+
     try out.interface.flush();
 }

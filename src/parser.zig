@@ -3,21 +3,33 @@ const Io = std.Io;
 
 const Ast = std.zig.Ast;
 
+const Lines = struct {
+    source: []const u8,
+    pos: usize = 0,
+    line: usize = 1,
+
+    fn at(l: *Lines, pos: usize) usize {
+        l.line += std.mem.countScalar(u8, l.source[l.pos..pos], '\n');
+        l.pos = pos;
+        return l.line;
+    }
+};
+
 pub const Parsed = struct {
     functions: []const Function,
     errors: usize,
 };
 
-const Function = struct {
+pub const Function = struct {
+    line_no: usize,
     name: []const u8,
     params: []const Param,
     returns: []const u8,
-
-    line: usize,
+    path: []const u8,
 
     const Param = struct { name: []const u8, type: []const u8, };
 
-    fn init(alloc: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index, line: usize) !?Function {
+    fn init(alloc: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index, path: []const u8, lines: *Lines) !?Function {
         var buf: [1]Ast.Node.Index = undefined;
         const proto = tree.fullFnProto(&buf, node).?;
         const fn_name = tree.tokenSlice(proto.name_token.?);
@@ -33,10 +45,11 @@ const Function = struct {
             try params.append(alloc, p);
         }
         return .{
+            .line_no = lines.at(tree.tokenStart(proto.name_token.?)),
             .name = fn_name,
             .params = try params.toOwnedSlice(alloc),
             .returns = fn_ret,
-            .line = line,
+            .path = path,
         };
     }
 
@@ -71,24 +84,31 @@ const Function = struct {
     }
 };
 
-fn parseFuncs(alloc: std.mem.Allocator, tree: Ast) ![]Function {
+fn parseFuncs(alloc: std.mem.Allocator, path: []const u8, tree: Ast) ![]Function {
     var funcs: std.ArrayList(Function) = .empty;
+    var lines: Lines = .{ .source = tree.source };
     for (tree.nodes.items(.tag), 0..) |tag, n| {
         if (tag != .fn_decl) continue;
 
         const node: Ast.Node.Index = @fromBackingInt(@intCast(n));
-        const f = try Function.init(alloc, &tree, node, 0);
+        const f = try Function.init(alloc, &tree, node, path, &lines);
+
         try funcs.append(alloc, f.?);
     }
 
     return funcs.toOwnedSlice(alloc);
 }
 
-pub fn parse(alloc: std.mem.Allocator, text: []const u8) !Parsed {
+pub fn parseFile(io: Io, alloc: std.mem.Allocator, path: []const u8) !Parsed {
+    const source = try Io.Dir.cwd().readFileAlloc(io, path, alloc, .unlimited);
+    return parse(alloc, path, source);
+}
+
+pub fn parse(alloc: std.mem.Allocator, path: []const u8, text: []const u8) !Parsed {
     const textz: [:0]const u8 = try alloc.dupeSentinel(u8, text, 0);
     const tree = try Ast.parse(alloc, textz, .{});
 
-    const funcs = try parseFuncs(alloc, tree);
+    const funcs = try parseFuncs(alloc, path, tree);
 
     return .{
         .functions = funcs,
