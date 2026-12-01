@@ -1,52 +1,68 @@
 const std = @import("std");
 const Io = std.Io;
+const print = @import("./lazy.zig").print;
+
 const Ast = std.zig.Ast;
 
-pub fn meow(a: u32, b: u32) u64 {
-    return a + b;
-}
+const Function = struct {
+    name: []const u8,
+    params: []const Param,
+    returns: []const u8,
 
-fn print(comptime fmt: []const u8, toks: anytype) !void {
-    const io = Io.Threaded.global_single_threaded.io();
-    var buf: [8192]u8 = undefined;
-    var out: Io.File.Writer = .init(.stdout(), io, &buf);
+    const Param = struct { name: []const u8, type: []const u8, };
 
-    out.interface.print(fmt, toks) catch return;
-    out.interface.flush() catch return;
+    fn init(alloc: std.mem.Allocator, tree: *const Ast, node: Ast.Node.Index) !?Function {
+        var buf: [1]Ast.Node.Index = undefined;
+        const proto = tree.fullFnProto(&buf, node).?;
+        const fn_name = tree.tokenSlice(proto.name_token.?);
+        const fn_ret = tree.getNodeSource(proto.ast.return_type.unwrap().?);
+
+        var params: std.ArrayList(Param) = .empty;
+        var it = proto.iterate(tree);
+        while (it.next()) |param| {
+            const pname = if (param.name_token) |t| tree.tokenSlice(t) else "_";
+            const ptype = if (param.type_expr) |te| tree.getNodeSource(te) else "anytype";
+
+            const p = Param{ .name = pname, .type = ptype };
+            try params.append(alloc, p);
+        }
+        return .{
+            .name = fn_name,
+            .params = try params.toOwnedSlice(alloc),
+            .returns = fn_ret,
+        };
+    }
+
+    pub fn format(f: Function, w: *Io.Writer) Io.Writer.Error!void {
+        try w.print("{s}(", .{f.name});
+        for (f.params, 0..) |p, n| {
+            if (n > 0) try w.writeAll(", ");
+            try w.print("{s}: {s}", .{ p.name, p.type });
+        }
+        try w.print(") {s}", .{f.returns});
+    }
+};
+
+fn parseFuncs(alloc: std.mem.Allocator, tree: Ast) ![]Function {
+    var funcs: std.ArrayList(Function) = .empty;
+    for (tree.nodes.items(.tag), 0..) |tag, n| {
+        if (tag != .fn_decl) continue;
+
+        const node: Ast.Node.Index = @fromBackingInt(@intCast(n));
+        const f = try Function.init(alloc, &tree, node);
+        try funcs.append(alloc, f.?);
+    }
+
+    return funcs.toOwnedSlice(alloc);
 }
 
 fn parse(alloc: std.mem.Allocator, text: []const u8) !void {
     const textz: [:0]const u8 = try alloc.dupeSentinel(u8, text, 0);
     const tree = try Ast.parse(alloc, textz, .{});
 
-    for (tree.nodes.items(.tag), 0..) |tag, n| {
-        if (tag != .fn_decl) continue;
-
-        const node: Ast.Node.Index = @fromBackingInt(@intCast(n));
-        var buf: [1]Ast.Node.Index = undefined;
-        const proto = tree.fullFnProto(&buf, node).?;
-        const fn_name = tree.tokenSlice(proto.name_token.?);
-        const fn_ret = tree.getNodeSource(proto.ast.return_type.unwrap().?);
-
-        var params: std.ArrayList([]const u8) = .empty;
-
-        var it = proto.iterate(&tree);
-        while (it.next()) |param| {
-            const pname = tree.tokenSlice(param.name_token.?);
-            const ptype = if (param.type_expr) |te| tree.getNodeSource(te) else "anytype";
-
-            const pexpr = try std.fmt.allocPrint(alloc, "{s}: {s}", .{pname, ptype});
-            try params.append(alloc, pexpr);
-        }
-
-        try print("{s}({s}) {s}\n", .{
-            fn_name,
-            try std.mem.join(alloc, ", ", params.items),
-            fn_ret,
-        });
-
-    }
-
+    const funcs = try parseFuncs(alloc, tree);
+    for (funcs) |func|
+        try print("{f}\n", .{func});
 }
 
 pub fn main(init: std.process.Init) !void {
