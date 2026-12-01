@@ -1,0 +1,7 @@
+.{
+    .name = .zoogle,
+    .version = "0.0.0",
+    .fingerprint = 0xda54e4147fedd958, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
