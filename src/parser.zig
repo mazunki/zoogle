@@ -84,34 +84,53 @@ pub const Function = struct {
     }
 };
 
-fn parseFuncs(alloc: std.mem.Allocator, path: []const u8, tree: Ast) ![]Function {
-    var funcs: std.ArrayList(Function) = .empty;
-    var lines: Lines = .{ .source = tree.source };
-    for (tree.nodes.items(.tag), 0..) |tag, n| {
-        if (tag != .fn_decl) continue;
+const Parser = struct {
+    alloc: std.mem.Allocator,
+    path: []const u8,
+    tree: *const Ast,
+    lines: Lines,
 
-        const node: Ast.Node.Index = @fromBackingInt(@intCast(n));
-        const f = try Function.init(alloc, &tree, node, path, &lines);
-
-        try funcs.append(alloc, f.?);
+    fn init(alloc: std.mem.Allocator, path: []const u8, tree: *const Ast) Parser {
+        return .{
+            .alloc = alloc,
+            .path = path,
+            .tree = tree,
+            .lines = .{ .source = tree.source },
+        };
     }
 
-    return funcs.toOwnedSlice(alloc);
-}
+    fn functions(p: *Parser) ![]const Function {
+        var funcs: std.ArrayList(Function) = .empty;
+        for (p.tree.nodes.items(.tag), 0..) |tag, n| {
+            if (tag != .fn_decl) continue;
 
-pub fn parseFile(io: Io, alloc: std.mem.Allocator, path: []const u8) !Parsed {
+            const node: Ast.Node.Index = @fromBackingInt(@intCast(n));
+            const f = try p.function(node);
+
+            try funcs.append(p.alloc, f);
+        }
+        return funcs.toOwnedSlice(p.alloc);
+    }
+
+    fn function(p: *Parser, node: Ast.Node.Index) !Function {
+        const f = try Function.init(p.alloc, p.tree, node, p.path, &p.lines);
+        return f.?;
+    }
+};
+
+pub fn parseFile(io: Io, alloc: std.mem.Allocator, temp: std.mem.Allocator, path: []const u8) !Parsed {
     const source = try Io.Dir.cwd().readFileAlloc(io, path, alloc, .unlimited);
-    return parse(alloc, path, source);
+    const textz: [:0]const u8 = try alloc.dupeSentinel(u8, source, 0);
+    return parse(alloc, temp, path, textz);
 }
 
-pub fn parse(alloc: std.mem.Allocator, path: []const u8, text: []const u8) !Parsed {
-    const textz: [:0]const u8 = try alloc.dupeSentinel(u8, text, 0);
-    const tree = try Ast.parse(alloc, textz, .{});
+pub fn parse(alloc: std.mem.Allocator, temp: std.mem.Allocator, path: []const u8, source: [:0]const u8) !Parsed {
+    var tree = try Ast.parse(temp, source, .{});
+    defer tree.deinit(temp);
 
-    const funcs = try parseFuncs(alloc, path, tree);
-
+    var p: Parser = .init(alloc, path, &tree);
     return .{
-        .functions = funcs,
-        .errors = 0, // TODO
+        .functions = try p.functions(),
+        .errors = tree.errors.len,
     };
 }

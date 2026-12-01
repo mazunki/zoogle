@@ -9,7 +9,7 @@ fn isIgnoredDir(name: []const u8) bool {
     std.mem.eql(u8, name, "zig-pkg");
 }
 
-fn walk(io: Io, alloc: std.mem.Allocator, funcs: *std.ArrayList(parser.Function), root: []const u8) !void {
+fn walk(io: Io, alloc: std.mem.Allocator, temp: std.mem.Allocator, funcs: *std.ArrayList(parser.Function), root: []const u8) !void {
     var dir = try Io.Dir.cwd().openDir(io, root, . {.iterate = true});
     defer dir.close(io);
 
@@ -21,7 +21,7 @@ fn walk(io: Io, alloc: std.mem.Allocator, funcs: *std.ArrayList(parser.Function)
             if (!std.mem.endsWith(u8, entry.basename, ".zig")) continue;
 
             const path = try std.fs.path.join(alloc, &.{ root, entry.path });
-            const parsed = try parser.parseFile(io, alloc, path);
+            const parsed = try parser.parseFile(io, alloc, temp, path);
             try funcs.appendSlice(alloc, parsed.functions);
         },
         else => unreachable
@@ -49,7 +49,7 @@ pub fn main(init: std.process.Init) !void {
 
     var funcs: std.ArrayList(parser.Function) = .empty;
     for (paths) |p|
-    try walk(init.io, arena, &funcs, p);
+    try walk(init.io, arena, init.gpa, &funcs, p);
 
     var buf: [8192]u8 = undefined;
     var out: Io.File.Writer = .init(.stdout(), init.io, &buf);
