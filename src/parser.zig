@@ -33,7 +33,13 @@ pub const Function = struct {
         var buf: [1]Ast.Node.Index = undefined;
         const proto = tree.fullFnProto(&buf, node).?;
         const fn_name = tree.tokenSlice(proto.name_token.?);
-        const fn_ret = tree.getNodeSource(proto.ast.return_type.unwrap().?);
+        const ret = proto.ast.return_type.unwrap().?;
+        // the ! of an inferred error set sits before the return type node
+        const inferred = tree.tokenTag(tree.firstToken(ret) - 1) == .bang;
+        const fn_ret = if (inferred)
+            try std.fmt.allocPrint(alloc, "!{s}", .{tree.getNodeSource(ret)})
+        else
+            tree.getNodeSource(ret);
 
         var params: std.ArrayList(Param) = .empty;
         var it = proto.iterate(tree);
